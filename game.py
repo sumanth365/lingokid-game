@@ -109,6 +109,9 @@ def draw_character(surf, kind, x, y, scale=1.0, t=0.0, celebrate=False):
     pygame.draw.ellipse(surf, (40, 60, 50), (x - 22 * s, y + 6 * s, 44 * s, 12 * s))
     pygame.draw.ellipse(surf, main, (x - 22 * s, y - 38 * s, 44 * s, 36 * s))
     pygame.draw.ellipse(surf, light, (x - 10 * s, y - 28 * s, 20 * s, 16 * s))
+    step = math.sin(t * 9 + x * 0.02) * 5 * s
+    pygame.draw.ellipse(surf, main, (x - 16 * s, y - 10 * s + step, 12 * s, 16 * s))
+    pygame.draw.ellipse(surf, main, (x + 4 * s, y - 10 * s - step, 12 * s, 16 * s))
     hx, hy = x, y - 52 * s
     pygame.draw.circle(surf, main, (int(hx), int(hy)), int(22 * s))
     if kind == "pip":
@@ -456,28 +459,39 @@ COACH_TRY = [
 ]
 
 
-def _opts_around(correct, lo, hi):
-    pool = [n for n in range(lo, hi + 1) if n != correct]
-    wrong = random.sample(pool, k=min(2, len(pool)))
-    while len(wrong) < 2:
-        wrong.append(correct + len(wrong) + 1)
-    options = [correct] + wrong[:2]
+def _opts_around(correct, lo, hi, n_wrong=2):
+    """Unique nearby wrong answers — never copies of the correct one."""
+    pool = [x for x in range(lo, hi + 1) if x != correct]
+    random.shuffle(pool)
+    wrong = pool[:n_wrong]
+    extra = correct + 1
+    while len(wrong) < n_wrong:
+        if extra != correct and extra not in wrong:
+            wrong.append(extra)
+        extra += 1
+    options = [correct] + wrong
     random.shuffle(options)
     return options, options.index(correct)
 
 
-def make_question(level):
+def _pick_kind(level, last_kind=None, easy=False):
+    if easy:
+        pool = ["count", "count", "compare", "after"]
+    elif level <= 0:
+        pool = ["count", "count", "count", "compare", "numword"]
+    elif level == 1:
+        pool = ["count", "compare", "add", "missing", "after", "numword"]
+    else:
+        pool = ["count", "compare", "add", "sub", "missing", "after", "shapes", "color", "numword"]
+    unique = [k for k in pool if k != last_kind]
+    return random.choice(unique or pool)
+
+
+def make_question(level, last_kind=None, easy=False):
     max_n = [5, 8, 10][level]
-    kinds = ["count", "compare"]
-    if level >= 1:
-        kinds += ["add", "missing"]
-    if level >= 1:
-        kinds += ["after"]
-    if level >= 2:
-        kinds += ["shapes", "color", "numword"]
-    if level == 0:
-        kinds += ["count", "count"]
-    kind = random.choice(kinds)
+    if easy:
+        max_n = min(max_n, 5)
+    kind = _pick_kind(level, last_kind, easy)
 
     if kind == "count":
         n = random.randint(1, max_n)
@@ -506,8 +520,7 @@ def make_question(level):
             b = random.randint(1, max_n)
         bigger = random.random() < 0.5
         correct = max(a, b) if bigger else min(a, b)
-        extra = random.choice([x for x in range(1, max_n + 1) if x not in (a, b)] or [correct])
-        options = [a, b, extra]
+        options = [a, b]
         random.shuffle(options)
         if bigger:
             prompt, prompt_te = "Which number is BIGGER?", "ఏ నెంబర్ పెద్దది రా?"
@@ -537,7 +550,7 @@ def make_question(level):
         }
 
     if kind == "add":
-        cap = 6 if level == 1 else 9
+        cap = 5 if easy else (6 if level == 1 else 9)
         a = random.randint(1, cap - 1)
         b = random.randint(1, cap - a)
         options, idx = _opts_around(a + b, 1, cap + 3)
@@ -551,6 +564,27 @@ def make_question(level):
             "speak_en": f"{a} plus {b}. How many altogether?",
             "speak_te": f"{a} ప్లస్ {b}. మొత్తం ఎన్ని అవుతాయ్ రా?",
             "speak_te_roman": f"{a} plus {b}. Mottam enni avuthayi ra?",
+            "item": item,
+            "a": a,
+            "b": b,
+            "options": [str(o) for o in options],
+            "correct": idx,
+        }
+
+    if kind == "sub":
+        a = random.randint(2, max_n)
+        b = random.randint(1, a - 1)
+        options, idx = _opts_around(a - b, 0, max_n)
+        item = random.choice(["apple", "berry"])
+        return {
+            "kind": "sub",
+            "prompt": "How many are left?",
+            "prompt_te": "ఇంకా ఎన్ని మిగిలాయ్ రా?",
+            "hint": "Start with the big group, then take some away.",
+            "hint_te": "పెద్ద గ్రూప్ నుంచి తీసేయ్యి.",
+            "speak_en": f"{a} take away {b}. How many are left?",
+            "speak_te": f"{a} తీసేస్తే {b}. ఇంకా ఎన్ని మిగిలాయ్ రా?",
+            "speak_te_roman": f"{a} teeseyyi {b}. Inka enni migilayi ra?",
             "item": item,
             "a": a,
             "b": b,
@@ -581,7 +615,7 @@ def make_question(level):
         }
 
     if kind == "after":
-        n = random.randint(1, max_n - 1)
+        n = random.randint(1, max(2, max_n - 1))
         options, idx = _opts_around(n + 1, 1, max_n + 1)
         te_n, roman_n = te_num(n)
         te_next, roman_next = te_num(n + 1)
@@ -641,45 +675,6 @@ def make_question(level):
             "speak_te": f"ఎన్ని {te_word} ఉన్నాయ్ రా? ఆ షేప్ మాత్రమే చూడు.",
             "speak_te_roman": f"Enni {roman_word} unnai ra? Aa shape matrame chudu.",
             "items": items,
-            "options": [str(o) for o in options],
-            "correct": idx,
-        }
-
-    if kind == "after":
-        n = random.randint(1, max_n - 1)
-        options, idx = _opts_around(n + 1, 1, max_n + 1)
-        te_n, roman_n = te_num(n)
-        te_next, roman_next = te_num(n + 1)
-        return {
-            "kind": "after",
-            "prompt": f"What comes AFTER {n}?",
-            "prompt_te": f"{te_n} తర్వాత ఏమి వస్తుంది రా?",
-            "hint": "Count one more.",
-            "hint_te": "ఇంకో ఒకటి లెక్క పెట్టు.",
-            "speak_en": f"What comes after {n}?",
-            "speak_te": f"{te_n} తర్వాత ఏమి వస్తుంది రా?",
-            "speak_te_roman": f"{roman_n} tarvatha emi vastundi ra? {roman_next} chudu.",
-            "n": n,
-            "options": [str(o) for o in options],
-            "correct": idx,
-        }
-
-    if kind == "numword":
-        n = random.randint(1, max_n)
-        words = {1: "ONE", 2: "TWO", 3: "THREE", 4: "FOUR", 5: "FIVE", 6: "SIX", 7: "SEVEN", 8: "EIGHT", 9: "NINE", 10: "TEN"}
-        te_n, roman_n = te_num(n)
-        options, idx = _opts_around(n, 1, max_n + 1)
-        return {
-            "kind": "numword",
-            "prompt": f"Which number is {words[n]}?",
-            "prompt_te": f"{te_n} ఏ నెంబర్ రా?",
-            "hint": "Say the word, then find the digit.",
-            "hint_te": "పేరు చెప్పి, నెంబర్ కనుక్కో.",
-            "speak_en": f"Which number is {words[n].lower()}?",
-            "speak_te": f"{te_n} ఏ నెంబర్ రా?",
-            "speak_te_roman": f"{roman_n} e number ra?",
-            "n": n,
-            "word": words[n],
             "options": [str(o) for o in options],
             "correct": idx,
         }
@@ -822,12 +817,27 @@ class Game:
         self.winner = None
         self.shake = 0
         self.hint_timer = 0
+        self.last_kind = None
+        self.wrong_run = 0
         self.buttons = []
         self.answer_btns = []
         self.voice = Commentator()
         self.mute_rect = pygame.Rect(W - 70, 16, 50, 50)
         self.hint_rect = pygame.Rect(W - 130, 16, 50, 50)
         self.coach_rect = pygame.Rect(56, 12, 640, 78)
+        self._sky_img = pygame.Surface((W, H))
+        for y in range(H):
+            t = y / H
+            pygame.draw.line(
+                self._sky_img,
+                (
+                    int(lerp(SKY_TOP[0], SKY_BOT[0], t)),
+                    int(lerp(SKY_TOP[1], SKY_BOT[1], t)),
+                    int(lerp(SKY_TOP[2], SKY_BOT[2], t)),
+                ),
+                (0, y),
+                (W, y),
+            )
         self._build_home()
         self.voice.say(
             [
@@ -923,6 +933,8 @@ class Game:
         self.display_pos = {i: 0.0 for i in ids}
         self.stars = self.streak = self.best_streak = 0
         self.asked = self.correct_n = 0
+        self.last_kind = None
+        self.wrong_run = 0
         self.round_n = 1
         self.winner = None
         self.feedback = None
@@ -957,7 +969,8 @@ class Game:
         return {0: (0.32, 0.22), 1: (0.48, 0.36), 2: (0.62, 0.48)}[self.level]
 
     def _next_question(self, speak=True):
-        self.question = make_question(self.level)
+        self.question = make_question(self.level, last_kind=self.last_kind, easy=self.wrong_run >= 2)
+        self.last_kind = self.question["kind"]
         self.feedback = None
         self.lock = False
         self.hint_timer = 0
@@ -989,6 +1002,7 @@ class Game:
         self.asked += 1
         if ok:
             self.correct_n += 1
+            self.wrong_run = 0
             self.play("yes")
             self.play("yes2")
             self.positions[self.player_id] += 1
@@ -1006,6 +1020,7 @@ class Game:
             self.play("no")
             self.shake = 12
             self.streak = 0
+            self.wrong_run += 1
             ans = q["options"][q["correct"]]
             te, roman = te_num(ans) if str(ans).isdigit() else (ans, ans)
             en, te_try, roman_try = random.choice(COACH_TRY)
@@ -1064,13 +1079,17 @@ class Game:
         )
 
     def _sky(self):
-        for y in range(H):
-            c = (
-                lerp(SKY_TOP[0], SKY_BOT[0], y / H),
-                lerp(SKY_TOP[1], SKY_BOT[1], y / H),
-                lerp(SKY_TOP[2], SKY_BOT[2], y / H),
+        self.screen.blit(self._sky_img, (0, 0))
+        cx, cy = 110, 90
+        for i in range(10):
+            ang = self.t * 0.25 + i * math.pi / 5
+            pygame.draw.line(
+                self.screen,
+                (255, 236, 170),
+                (cx, cy),
+                (cx + math.cos(ang) * 78, cy + math.sin(ang) * 78),
+                3,
             )
-            pygame.draw.line(self.screen, c, (0, y), (W, y))
         pygame.draw.circle(self.screen, (255, 230, 140), (110, 90), 48)
         pygame.draw.circle(self.screen, SUN, (110, 90), 38)
         for i, (cx, cy, sc) in enumerate(((200, 70, 1), (520, 110, 0.8), (900, 60, 1.1), (1140, 120, 0.7))):
@@ -1098,6 +1117,13 @@ class Game:
         area = pygame.Rect(40, 148, W - 80, 248)
         shadow_rect(self.screen, area, 28, 8, 35)
         round_rect(self.screen, TRACK, area, 28)
+        frac = 0
+        if self.player_id in self.display_pos and self.track_len:
+            frac = clamp(self.display_pos[self.player_id] / self.track_len, 0, 1)
+        rainbow = ((255, 107, 129), (255, 183, 77), GOLD, MINT, SKY_BTN, LAVENDER)
+        bw = max(8, int((area.w - 40) * frac))
+        for i, col in enumerate(rainbow):
+            pygame.draw.rect(self.screen, col, (area.x + 20, area.y + 6 + i * 2, bw, 3), border_radius=2)
         pygame.draw.rect(self.screen, GRASS, (area.x, area.y, area.w, 18), border_top_left_radius=28, border_top_right_radius=28)
         pygame.draw.rect(self.screen, GRASS_DARK, (area.x, area.bottom - 16, area.w, 16), border_bottom_left_radius=28, border_bottom_right_radius=28)
         lanes = [self.player_id] + self.bots
@@ -1105,6 +1131,8 @@ class Game:
         pad_l, usable = 90, area.w - 170
         for i, rid in enumerate(lanes):
             ly = area.y + 55 + i * 62
+            lane_col = [(255, 214, 160), (255, 226, 186), (255, 238, 210)][i]
+            pygame.draw.rect(self.screen, lane_col, (area.x + 18, ly, area.w - 36, 36), border_radius=12)
             pygame.draw.line(self.screen, (255, 220, 140), (area.x + 20, ly + 18), (area.right - 20, ly + 18), 3)
             for k in range(self.track_len + 1):
                 tx = area.x + pad_l + usable * (k / self.track_len)
@@ -1119,6 +1147,8 @@ class Game:
             draw_text(self.screen, self.font_sm, names[rid], INK_SOFT, midleft=(area.x + 16, ly - 8))
             self.display_pos[rid] = lerp(self.display_pos[rid], self.positions[rid], 0.12)
             px = area.x + pad_l + usable * (self.display_pos[rid] / self.track_len)
+            if abs(self.display_pos[rid] - self.positions[rid]) > 0.05 and random.random() < 0.25:
+                self.particles.append(Particle(px - 8, ly + 20, (210, 170, 110), burst=False))
             draw_character(
                 self.screen,
                 rid,
@@ -1228,6 +1258,17 @@ class Game:
             draw_text(self.screen, self.font_lg, "+", INK, center=(plus_x, rect.centery))
             for i in range(q["b"]):
                 fn(self.screen, plus_x + 36 + i * 44, rect.centery, 16)
+        elif kind == "sub":
+            fn = ITEM_DRAW[q["item"]]
+            x = rect.x + 40
+            for i in range(q["a"]):
+                fn(self.screen, x + i * 40, rect.centery, 15)
+            mx = x + q["a"] * 40 + 8
+            draw_text(self.screen, self.font_lg, "−", INK, center=(mx, rect.centery))
+            for i in range(q["b"]):
+                xx = mx + 28 + i * 40
+                fn(self.screen, xx, rect.centery, 15)
+                pygame.draw.line(self.screen, CORAL, (xx - 12, rect.centery - 12), (xx + 12, rect.centery + 12), 3)
         elif kind == "missing":
             n, gap = len(q["show"]), 88
             x0 = rect.centerx - (n - 1) * gap / 2
